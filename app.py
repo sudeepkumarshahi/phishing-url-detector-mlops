@@ -33,6 +33,25 @@ database = client[DATA_INGESTION_DATABASE_NAME]
 collection = database[DATA_INGESTION_COLLECTION_NAME]
 
 app = FastAPI()
+
+# FastAPI 0.129.1+ emits contentMediaType in the OpenAPI 3.1 schema for UploadFile,
+# which Swagger UI 5.x renders as a text box instead of a "Choose File" button.
+_original_openapi = app.openapi
+
+def custom_openapi():
+    if app.openapi_schema:
+        return app.openapi_schema
+    schema = _original_openapi()
+    for comp in schema.get("components", {}).get("schemas", {}).values():
+        for prop in comp.get("properties", {}).values():
+            if prop.get("contentMediaType") == "application/octet-stream":
+                del prop["contentMediaType"]
+                prop["format"] = "binary"
+    app.openapi_schema = schema
+    return schema
+
+app.openapi = custom_openapi
+
 origins = ["*"]
 
 app.add_middleware(
