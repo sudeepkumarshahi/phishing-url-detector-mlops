@@ -1,0 +1,10 @@
+venv
+.env
+__pycache__/
+*.pyc
+mlruns/
+mlflow.db
+Artifacts/
+final_model/
+logs/
+prediction_output/output.csv
