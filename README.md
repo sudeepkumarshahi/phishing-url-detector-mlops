@@ -21,8 +21,6 @@ An end-to-end MLOps project that classifies websites as **phishing (`0`)** or **
 - [Configuration & Secrets](#configuration--secrets)
 - [CI/CD & AWS Deployment](#cicd--aws-deployment)
 - [Project Structure](#project-structure)
-- [Known Limitations](#known-limitations)
-- [Troubleshooting](#troubleshooting)
 
 ## Key Features
 
@@ -192,21 +190,7 @@ mlflow ui --backend-store-uri sqlite:///mlflow.db --port 5000
 
 `POST /predict` requires both `final_model/preprocessor.pkl` and `final_model/model.pkl` to exist in the working directory.
 
-### Train the model
-
-```bash
-curl -X GET http://localhost:8000/train
-```
-
-### Predict from a CSV
-
-```bash
-curl -X POST "http://localhost:8000/predict" \
-  -F "file=@valid_data/test.csv" \
-  -o prediction.html
-```
-
-Or upload `valid_data/test.csv` through the **Choose File** picker in Swagger UI. The response is an HTML table; the same dataframe is saved to `prediction_output/output.csv` with `predicted_column` values of `0.0` (phishing) or `1.0` (legitimate).
+Call `GET /train` to run the full training pipeline. To predict, upload a CSV with the 30 feature columns — such as `valid_data/test.csv` — to `POST /predict` or through the **Choose File** picker in Swagger UI. The response is an HTML table; the same dataframe is saved to `prediction_output/output.csv` with `predicted_column` values of `0.0` (phishing) or `1.0` (legitimate).
 
 ## Configuration & Secrets
 
@@ -239,57 +223,17 @@ Set these under **Settings → Secrets and variables → Actions**:
 
 ## CI/CD & AWS Deployment
 
-`.github/workflows/main.yml` triggers on pushes to `main` (excluding `README.md`-only changes):
+`.github/workflows/main.yml` runs on pushes to `main` (README-only changes are ignored):
 
-1. **Continuous Integration** (`ubuntu-latest`) — checkout, Python 3.12 setup, `pip install -r requirements.txt`, `compileall` lint check, `unittest discover` (the MongoDB ping test is skipped unless `MONGO_DB_URL` is set in the job environment).
-2. **Continuous Delivery** (`ubuntu-latest`) — configure AWS credentials, log in to ECR, build and push `<account>.dkr.ecr.<region>.amazonaws.com/networkssecurity:latest`.
-3. **Continuous Deployment** (`self-hosted`) — on the EC2 runner: log in to ECR, pull `latest`, stop the existing `networksecurity` container, and start a new one:
+1. **CI** — checkout, Python 3.12 setup, dependency install, compile check, and unit tests.
+2. **Delivery** — AWS credentials and ECR login, then build and push the `networkssecurity:latest` image.
+3. **Deployment** — on the self-hosted EC2 runner, pull `latest` and restart the `networksecurity` container on host port 8080 with the environment secrets above.
 
-```bash
-docker run -d -p 8080:8000 --ipc=host --restart unless-stopped --name=networksecurity \
-  -e AWS_ACCESS_KEY_ID -e AWS_SECRET_ACCESS_KEY -e AWS_REGION \
-  -e MONGO_DB_URL -e MLFLOW_TRACKING_URI \
-  -e MLFLOW_TRACKING_USERNAME -e MLFLOW_TRACKING_PASSWORD \
-  "$IMAGE"
-```
+**EC2 runner setup:** install Docker, add the `ubuntu` user to the `docker` group, install the GitHub Actions self-hosted runner in `~/actions-runner`, allow inbound TCP 8080 in the security group, and configure the repository secrets. Swagger UI is then available at `http://<EC2_PUBLIC_IP>:8080/docs`.
 
-### EC2 runner prerequisites
+**Standalone Docker:** build the image and run it mapping host port 8080 to container port 8000 with `--env-file .env`. `.dockerignore` keeps `.env`, `venv/`, `mlruns/`, `mlflow.db`, `Artifacts/`, `final_model/`, and `__pycache__/` out of the image, so no secrets or local model files are baked in.
 
-```bash
-sudo apt-get update -y && sudo apt-get upgrade -y
-curl -fsSL https://get.docker.com -o get-docker.sh
-sudo sh get-docker.sh
-sudo usermod -aG docker ubuntu
-newgrp docker
-```
-
-Install the GitHub Actions self-hosted runner in `~/actions-runner`, allow inbound TCP **8080** in the instance's security group, and set the environment secrets above. The API is then reachable at `http://<EC2_PUBLIC_IP>:8080/docs`.
-
-### Docker (standalone)
-
-```bash
-docker build -t phishing-detector .
-docker run -d -p 8080:8000 --name networksecurity \
-  --env-file .env phishing-detector
-```
-
-`.dockerignore` excludes `.env`, `venv/`, `mlruns/`, `mlflow.db`, `Artifacts/`, `final_model/`, and `__pycache__/`, so local secrets and model files are **not** baked into the image.
-
-### S3 artifact layout
-
-`TrainingPipeline.run_pipeline()` (called by `GET /train`) syncs to `s3://network1security45/`:
-
-```text
-artifact/<timestamp>/        # full Artifacts/ tree
-final_model/<timestamp>/     # model.pkl + preprocessor.pkl
-```
-
-Because the image does not bundle model weights, sync a trained model pair into a running container before calling `/predict`:
-
-```bash
-docker exec -it networksecurity bash
-aws s3 sync s3://network1security45/final_model/<timestamp>/ /app/final_model/
-```
+**S3 artifacts & model restore:** `GET /train` syncs the full artifact tree to `artifact/<timestamp>/` and the model pair to `final_model/<timestamp>/` in `s3://network1security45/`. Since the image does not bundle model weights, sync `model.pkl` and `preprocessor.pkl` from that S3 prefix into `/app/final_model/` inside the running container before calling `/predict`.
 
 ## Project Structure
 
@@ -317,24 +261,3 @@ aws s3 sync s3://network1security45/final_model/<timestamp>/ /app/final_model/
 │   ├── pipeline/                       # TrainingPipeline orchestrator
 │   └── utils/                          # I/O, estimator, classification metrics
 ```
-
-## Known Limitations
-
-- **MongoDB is read once at ingestion** and treated as the source of truth; subsequent stages consume CSV/NumPy artifacts on disk.
-- **No automated startup model sync** — `/predict` requires `final_model/*.pkl` to be present inside the container; redeploys must restore them from S3.
-- **Schema check is incomplete** — `validate_number_of_columns()` compares against `len(schema.yaml)` (2 top-level keys) rather than the 31 column entries, and its result is overwritten by the drift status, so validation never blocks the pipeline.
-- **Drift detection is report-only** (`report.yaml`); it does not block training or trigger retraining.
-- **Classifier selection uses `r2_score` on the test split**; reported model quality uses F1/precision/recall.
-- **Single self-hosted EC2 runner and unauthenticated API** — suitable for a learning/demo deployment, not a production multi-tenant service.
-- **Local MLflow backend** (`sqlite:///mlflow.db` + `mlruns/`) is not shared across machines.
-
-## Troubleshooting
-
-| Symptom | Fix |
-| --- | --- |
-| `MongoClient` fails / container exits immediately | Check `MONGO_DB_URL` in `.env` or the GitHub secret — raw URI value only, no `MONGO_DB_URL=` prefix or quotes. |
-| `/predict` throws "file not found" for `model.pkl` or `preprocessor.pkl` | Run `python main.py` locally, or sync both files from `s3://network1security45/final_model/<timestamp>/` into `/app/final_model/` in the container. |
-| Swagger UI shows a text box instead of a file picker | Already patched in `app.py` (`custom_openapi()` strips `contentMediaType` for FastAPI ≥0.129.1); make sure the deployed image includes commit `e87d750` or newer. |
-| `numpy` / `scikit-learn` import errors | Use Python 3.12+ and `pip install -r requirements.txt`. |
-| README-only push did not redeploy | `.github/workflows/main.yml` ignores `README.md` path changes. |
-| No credentials found when calling `/train` on EC2 | Ensure `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` are set as GitHub secrets and passed to the container at runtime. |
