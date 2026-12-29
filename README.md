@@ -31,12 +31,12 @@ An end-to-end MLOps project that classifies websites as **phishing (`0`)** or **
 
 - **Modular four-stage pipeline** — ingestion → validation → transformation → model trainer, each producing a typed artifact under `Artifacts/<timestamp>/`.
 - **MongoDB as the data source of truth** — raw CSV loaded once into MongoDB; every training run reads from the collection and freezes a feature-store snapshot.
-- **Data validation** — column-count check against `data_schema/schema.yaml` plus a per-column Kolmogorov–Smirnov drift report (`report.yaml`).
+- **Data validation** — schema-file check against `data_schema/schema.yaml` plus a per-column Kolmogorov–Smirnov drift report (`report.yaml`, threshold `0.05`).
 - **Leakage-safe preprocessing** — `KNNImputer(n_neighbors=3)` fitted on the training split only and serialized to `final_model/preprocessor.pkl`.
 - **Automated model selection** — `GridSearchCV(cv=3)` over five scikit-learn classifiers; best model exported to `final_model/model.pkl`.
 - **Experiment tracking** — train/test F1, precision, and recall logged to a local MLflow run (`mlflow.db` + `mlruns/`).
 - **FastAPI serving** — interactive Swagger UI with a working file-upload picker, HTML results table, and CSV prediction output.
-- **Production delivery** — GitHub Actions CI/CD builds a Docker image, publishes to Amazon ECR, and deploys to a self-hosted EC2 runner; run artifacts and models are synced to Amazon S3.
+- **Cloud delivery** — GitHub Actions CI/CD builds a Docker image, publishes to Amazon ECR, and deploys to a self-hosted EC2 runner; run artifacts and models are synced to Amazon S3.
 
 ## Architecture
 
@@ -97,7 +97,7 @@ Stage-by-stage diagrams from the project walkthrough:
 
 ## Dataset & Labels
 
-`Network_Data/phisingData.csv` contains **11,055 rows × 31 integer columns**: 30 numeric features plus the `Result` target.
+`Network_Data/phisingData.csv` contains **11,055 rows × 31 integer columns**: 30 numeric features plus the `Result` target (`1` = 6,157 rows / 55.7%, `-1` = 4,898 rows / 44.3%). Features are ordinal/categorical integers, not raw URLs.
 
 | Stage | Phishing | Legitimate | Where |
 | --- | --- | --- | --- |
@@ -125,7 +125,7 @@ Results vary per run because `GridSearchCV` selects among five classifiers:
 - `LogisticRegression`
 - `AdaBoostClassifier`
 
-> **Tutorial quirk retained intentionally:** the best model is chosen using `r2_score` (a regression metric), while reported quality uses proper classification metrics (`f1_score`, `precision`, `recall_score`). See [WORKFLOW.md](WORKFLOW.md) for details. Inspect `mlflow ui` for the exact metrics of your latest run.
+> **Tutorial quirk retained intentionally:** the best model is chosen using test-set `r2_score` (a regression metric), while reported quality uses proper classification metrics (`f1_score`, `precision`, `recall_score`, with `1` / legitimate as the positive class). A new MLflow run is created per training execution. See [WORKFLOW.md](WORKFLOW.md) for details, or inspect `mlflow ui` for the exact metrics of your latest run.
 
 ## Local Setup
 
@@ -248,7 +248,7 @@ Set these under **Settings → Secrets and variables → Actions**:
 
 `.github/workflows/main.yml` triggers on pushes to `main` (excluding `README.md`-only changes):
 
-1. **Continuous Integration** (`ubuntu-latest`) — checkout, Python 3.12 setup, `pip install -r requirements.txt`, `compileall` lint check, `unittest discover`.
+1. **Continuous Integration** (`ubuntu-latest`) — checkout, Python 3.12 setup, `pip install -r requirements.txt`, `compileall` lint check, `unittest discover` (the MongoDB ping test is skipped unless `MONGO_DB_URL` is set in the job environment).
 2. **Continuous Delivery** (`ubuntu-latest`) — configure AWS credentials, log in to ECR, build and push `<account>.dkr.ecr.<region>.amazonaws.com/networkssecurity:latest`.
 3. **Continuous Deployment** (`self-hosted`) — on the EC2 runner: log in to ECR, pull `latest`, stop the existing `networksecurity` container, and start a new one:
 
@@ -332,6 +332,7 @@ aws s3 sync s3://network1security45/final_model/<timestamp>/ /app/final_model/
 
 - **MongoDB is read once at ingestion** and treated as the source of truth; subsequent stages consume CSV/NumPy artifacts on disk.
 - **No automated startup model sync** — `/predict` requires `final_model/*.pkl` to be present inside the container; redeploys must restore them from S3.
+- **Schema check is a tutorial stub** — `validate_number_of_columns()` compares against `len(schema.yaml)` (2 top-level keys) rather than the 31 column entries, and its result is overwritten by the drift status, so validation never blocks the pipeline.
 - **Drift detection is report-only** (`report.yaml`); it does not block training or trigger retraining.
 - **Classifier selection uses `r2_score`**, kept for tutorial fidelity; reported model quality uses F1/precision/recall.
 - **Single self-hosted EC2 runner and unauthenticated API** — suitable for a learning/demo deployment, not a production multi-tenant service.
