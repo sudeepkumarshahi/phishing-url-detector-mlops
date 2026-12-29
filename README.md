@@ -34,3 +34,20 @@ sudo sh get-docker.sh
 sudo usermod -aG docker ubuntu
 
 newgrp docker
+
+## Pipeline Diagrams
+
+### 1. Project Structure
+![Project Structure](images/1_project_structure.png)
+
+### 2. Data Ingestion
+![Data Ingestion](images/2_data_ingestion.png)
+
+### 3. Data Validation
+![Data Validation](images/3_data_validation.png)
+
+### 4. Data Transformation
+![Data Transformation](images/4_data_transformation.png)
+
+### 5. Model Trainer
+![Model Trainer](images/6_model_trainer_detail.png)
