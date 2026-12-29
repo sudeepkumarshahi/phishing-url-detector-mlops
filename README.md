@@ -146,11 +146,7 @@ pip install -r requirements.txt
 
 ### 2. Configure environment variables
 
-Copy `.env.example` to `.env` and set at least `MONGO_DB_URL`:
-
-```bash
-cp .env.example .env
-```
+Create a `.env` file in the project root with at least `MONGO_DB_URL`:
 
 ```dotenv
 MONGO_DB_URL=mongodb+srv://<user>:<password>@<cluster>.mongodb.net/?retryWrites=true&w=majority
@@ -305,7 +301,6 @@ aws s3 sync s3://network1security45/final_model/<timestamp>/ /app/final_model/
 ├── test_mongodb.py                     # MongoDB connectivity check
 ├── requirements.txt / setup.py         # Pinned dependencies and package metadata
 ├── Dockerfile / .dockerignore          # Container image and build exclusions
-├── .env.example                        # Environment variable template
 ├── .github/workflows/main.yml          # CI → ECR → self-hosted EC2 CD
 ├── data_schema/schema.yaml             # Expected column schema (31 columns)
 ├── Network_Data/phisingData.csv        # Raw dataset
