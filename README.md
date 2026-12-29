@@ -8,8 +8,6 @@
 
 An end-to-end MLOps project that classifies websites as **phishing (`0`)** or **legitimate (`1`)** from 30 numeric features. It covers the complete lifecycle: MongoDB data ingestion, schema and drift validation, imputation-based transformation, multi-model training with MLflow experiment tracking, a FastAPI inference service, and containerized deployment to AWS EC2 through GitHub Actions and ECR.
 
-> Based on the Udemy *Complete Machine Learning & Data Science Program* MLOps section, adapted to use **local MLflow** (no DagsHub account required) and **AWS S3/ECR/EC2** for deployment.
-
 ## Contents
 
 - [Key Features](#key-features)
@@ -25,7 +23,6 @@ An end-to-end MLOps project that classifies websites as **phishing (`0`)** or **
 - [Project Structure](#project-structure)
 - [Known Limitations](#known-limitations)
 - [Troubleshooting](#troubleshooting)
-- [Further Reading](#further-reading)
 
 ## Key Features
 
@@ -125,7 +122,7 @@ Results vary per run because `GridSearchCV` selects among five classifiers:
 - `LogisticRegression`
 - `AdaBoostClassifier`
 
-> **Tutorial quirk retained intentionally:** the best model is chosen using test-set `r2_score` (a regression metric), while reported quality uses proper classification metrics (`f1_score`, `precision`, `recall_score`, with `1` / legitimate as the positive class). A new MLflow run is created per training execution. See [WORKFLOW.md](WORKFLOW.md) for details, or inspect `mlflow ui` for the exact metrics of your latest run.
+> **Note:** the best model is chosen using test-set `r2_score` (a regression metric), while reported quality uses proper classification metrics (`f1_score`, `precision`, `recall_score`, with `1` / legitimate as the positive class). A new MLflow run is created per training execution; inspect `mlflow ui` for the exact metrics of your latest run.
 
 ## Local Setup
 
@@ -324,17 +321,15 @@ aws s3 sync s3://network1security45/final_model/<timestamp>/ /app/final_model/
 │   ├── exception/ & logging/           # Custom exception and logging setup
 │   ├── pipeline/                       # TrainingPipeline orchestrator
 │   └── utils/                          # I/O, estimator, classification metrics
-├── WORKFLOW.md                         # Detailed end-to-end walkthrough
-└── WORKFLOW_DIAGRAM.md                 # Mermaid + text pipeline diagrams
 ```
 
 ## Known Limitations
 
 - **MongoDB is read once at ingestion** and treated as the source of truth; subsequent stages consume CSV/NumPy artifacts on disk.
 - **No automated startup model sync** — `/predict` requires `final_model/*.pkl` to be present inside the container; redeploys must restore them from S3.
-- **Schema check is a tutorial stub** — `validate_number_of_columns()` compares against `len(schema.yaml)` (2 top-level keys) rather than the 31 column entries, and its result is overwritten by the drift status, so validation never blocks the pipeline.
+- **Schema check is incomplete** — `validate_number_of_columns()` compares against `len(schema.yaml)` (2 top-level keys) rather than the 31 column entries, and its result is overwritten by the drift status, so validation never blocks the pipeline.
 - **Drift detection is report-only** (`report.yaml`); it does not block training or trigger retraining.
-- **Classifier selection uses `r2_score`**, kept for tutorial fidelity; reported model quality uses F1/precision/recall.
+- **Classifier selection uses `r2_score` on the test split**; reported model quality uses F1/precision/recall.
 - **Single self-hosted EC2 runner and unauthenticated API** — suitable for a learning/demo deployment, not a production multi-tenant service.
 - **Local MLflow backend** (`sqlite:///mlflow.db` + `mlruns/`) is not shared across machines.
 
@@ -348,8 +343,3 @@ aws s3 sync s3://network1security45/final_model/<timestamp>/ /app/final_model/
 | `numpy` / `scikit-learn` import errors | Use Python 3.12+ and `pip install -r requirements.txt`. |
 | README-only push did not redeploy | `.github/workflows/main.yml` ignores `README.md` path changes. |
 | No credentials found when calling `/train` on EC2 | Ensure `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_REGION` are set as GitHub secrets and passed to the container at runtime. |
-
-## Further Reading
-
-- [WORKFLOW.md](WORKFLOW.md) — complete stage-by-stage explanation, artifact tree, and design patterns
-- [WORKFLOW_DIAGRAM.md](WORKFLOW_DIAGRAM.md) — clean Mermaid and text diagrams without handwritten notes
